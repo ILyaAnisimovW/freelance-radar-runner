@@ -1,0 +1,65 @@
+name: Freelance Radar
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_message:
+        description: Send one connection test to the owner
+        type: boolean
+        default: false
+
+concurrency:
+  group: freelance-radar
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    if: >-
+      github.event.repository.private == false &&
+      github.ref_name == github.event.repository.default_branch &&
+      vars.RADAR_SOURCE_REPOSITORY != '' &&
+      vars.RADAR_SOURCE_REF != '' &&
+      (github.event_name == 'workflow_dispatch' || vars.RADAR_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check out private bot code
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.RADAR_SOURCE_REPOSITORY }}
+          ref: ${{ vars.RADAR_SOURCE_REF }}
+          ssh-key: ${{ secrets.RADAR_SOURCE_KEY }}
+          persist-credentials: false
+
+      - name: Restore encrypted checkpoint
+        id: checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/radar-checkpoint/radar-state.bin
+          key: radar-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: radar-state-v1-
+
+      - name: Check orders and send Telegram messages
+        env:
+          RADAR_DATA_DIR: ${{ runner.temp }}/radar-data
+          RADAR_TOKEN: ${{ secrets.RADAR_TOKEN }}
+          RADAR_CHAT_ID: ${{ secrets.RADAR_CHAT_ID }}
+          RADAR_STATE_KEY: ${{ secrets.RADAR_STATE_KEY }}
+          RADAR_RSS_URLS: ${{ vars.RADAR_RSS_URLS }}
+          RADAR_TEST_MESSAGE: ${{ inputs.test_message }}
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/radar-checkpoint/radar-state.bin"
+          mkdir -p "$(dirname "$state")"
+          node freelance-notifier/cloud-run.mjs "$state" "$state"
+
+      - name: Save encrypted checkpoint
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/radar-checkpoint/radar-state.bin
+          key: ${{ steps.checkpoint.outputs.cache-primary-key }}
